@@ -754,7 +754,21 @@ function renderRobot() {
         const swinrate = sdec ? (sw / sdec) * 100 : 0;
         return { count: subset.length, pnl: stot, winrate: swinrate, wins: sw, losses: sl, bes: sb };
     };
+    const isGapTrade = (t) => {
+        const setup = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""}`;
+        const ctx = String(t.context || "");
+        const notes = String(t.notes || "");
+        return /ABERTURA_GAP/i.test(setup) || /^GAP[+\-\d]/i.test(ctx.trim()) || /POI_V8_ABG_/i.test(notes);
+    };
+    const isObM5Trade = (t) => {
+        const setup = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""}`;
+        const ctx = String(t.context || "").trim();
+        const notes = String(t.notes || "");
+        const tags = Array.isArray(t.tags) ? t.tags.join(" ") : "";
+        return /\bOB_M5(?:_|\b)/i.test(setup) || /^OBM5_/i.test(ctx) || /(?:OBS17_|OBM5_|OBVW_|OBBS_)/i.test(notes) || /\bob_m5/i.test(tags);
+    };
     const hasCtx = (t, letter) => {
+        if (isGapTrade(t) || isObM5Trade(t)) return false;
         const raw = String(t.context || "").trim();
         if (!raw) return false;
         const kv = raw.match(new RegExp(`\\b${letter}\\s*:\\s*([^\\s,;|·]+)`, "i"));
@@ -769,17 +783,12 @@ function renderRobot() {
         }
         return new RegExp(`(?:^|[\\s+,;|/·])${letter}(?=$|[\\s+,;|/·])`, "i").test(raw);
     };
-    const isGapTrade = (t) => {
-        const setup = `${t.setupName || ""} ${t.setup || ""}`;
-        const ctx = String(t.context || "");
-        const notes = String(t.notes || "");
-        return /ABERTURA_GAP/i.test(setup) || /^GAP[+\-\d]/i.test(ctx.trim()) || /POI_V8_ABG_/i.test(notes);
-    };
     const sCtxA = splitStats(robos.filter((t) => hasCtx(t, "A")));
     const sCtxB = splitStats(robos.filter((t) => hasCtx(t, "B")));
     const sCtxC = splitStats(robos.filter((t) => hasCtx(t, "C")));
     const sCtxD = splitStats(robos.filter((t) => hasCtx(t, "D")));
     const sGap = splitStats(robos.filter(isGapTrade));
+    const sObM5 = splitStats(robos.filter(isObM5Trade));
 
     const fmtCardMeta = (s) => `${s.count} ${s.count === 1 ? "trade" : "trades"} · ${fmtPct(s.winrate)} (${s.wins}W/${s.losses}L)`;
     const ctxKpis = [];
@@ -788,6 +797,7 @@ function renderRobot() {
     if (sCtxC) ctxKpis.push({ label: "Contexto C (H1)", value: fmtCurrency(sCtxC.pnl), meta: fmtCardMeta(sCtxC), cls: cls(sCtxC.pnl) });
     if (sCtxD) ctxKpis.push({ label: "Contexto D (AVWAP)", value: fmtCurrency(sCtxD.pnl), meta: fmtCardMeta(sCtxD), cls: cls(sCtxD.pnl) });
     if (sGap) ctxKpis.push({ label: "Abertura Gap", value: fmtCurrency(sGap.pnl), meta: fmtCardMeta(sGap), cls: cls(sGap.pnl) });
+    if (sObM5) ctxKpis.push({ label: "OB M5 Linear (Ridge)", value: fmtCurrency(sObM5.pnl), meta: fmtCardMeta(sObM5), cls: cls(sObM5.pnl) });
     const allKpis = [...kpis, ...ctxKpis];
 
     $("robotKpis").innerHTML = allKpis.map((k) => `

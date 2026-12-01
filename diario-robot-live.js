@@ -30,12 +30,25 @@ window.RobotLiveMonitor = (() => {
         signal_ok: "Ordem enviada pelo EA",
         filled: "Posição aberta no MT5",
         trade_win: "Trade encerrado no lucro",
-        trade_loss: "Trade encerrado no prejuízo"
+        trade_loss: "Trade encerrado no prejuízo",
+        opening_ok: "Abertura Gap: ordem enviada",
+        abertura_veto: "Abertura Gap: veto de risco/exposição",
+        abertura_veto_risk: "Abertura Gap: lote zero no orçamento",
+        abertura_rejected: "Abertura Gap: ordem rejeitada",
+        no_signal: "Abertura Gap: sem sinal hoje",
+        opening_time_exit: "Abertura Gap: encerrada por tempo (30m)",
+        ob_ok: "OB M5 Linear: ordem enviada",
+        ob_veto: "OB M5 Linear: veto de risco/exposição",
+        ob_rejected: "OB M5 Linear: ordem rejeitada",
+        ob_veto_vwap: "OB M5: veto Estágio 1 (VWAP Dia)",
+        ob_veto_ridge: "OB M5: veto Estágio 2 (Score Ridge)"
     };
 
     const CATEGORY_LABEL = {
         gate_v8: "Gate V8",
-        risco: "Risco EA"
+        risco: "Risco EA",
+        abertura: "Abertura Gap",
+        ob_m5_ridge: "OB M5 Ridge"
     };
 
     let rowData = null;
@@ -366,10 +379,22 @@ window.RobotLiveMonitor = (() => {
             ? `<div class="metric-row"><span>Modulação D1</span><strong>Alvo ${esc(Number(v8.target_rr || 4).toFixed(1))}R (base ${esc(Number(v8.base_target_rr || v8.target_rr || 4).toFixed(1))}R · Rng${esc(fmtNum(v8.vol_mod_days || 20))}d: ${Number(v8.avg_daily_range_pts) > 0 ? `${esc(fmtNum(v8.avg_daily_range_pts))} pts` : "aquecendo"})</strong></div>`
             : "";
 
+        const obM5 = v8.ob_m5 && typeof v8.ob_m5 === "object" ? v8.ob_m5 : null;
+        const obVwapText = obM5 && obM5.sess_vwap !== null && obM5.sess_vwap !== undefined && Number.isFinite(Number(obM5.sess_vwap))
+            ? fmtNum(obM5.sess_vwap)
+            : "NaN";
+        const obScoreText = obM5 && obM5.last_score !== null && obM5.last_score !== undefined && Number.isFinite(Number(obM5.last_score))
+            ? `${Number(obM5.last_score) >= 0 ? "+" : ""}${Number(obM5.last_score).toFixed(4)}`
+            : "N/A";
+        const obM5Row = obM5
+            ? `<div class="metric-row"><span>OB M5 Linear</span><strong>${obM5.enabled ? "ON" : "OFF"} · ${esc(obM5.model || "OB_M5_RIDGE_SPEED17")} (${esc(Number(obM5.risk_reward || 2).toFixed(1))}R) · OBs:${esc(fmtNum(obM5.active_obs || 0))} · Liq:${esc(fmtNum(obM5.broken_buy_today || 0))}B/${esc(fmtNum(obM5.broken_sell_today || 0))}S · VWAP:${esc(obVwapText)} · Sc:${esc(obScoreText)} (${esc(Number(obM5.threshold ?? -0.1503).toFixed(3))}) · Ok:${esc(fmtNum(obM5.approved || 0))} V:${esc(fmtNum(obM5.veto_vwap || 0))}/${esc(fmtNum(obM5.veto_ridge || 0))}</strong></div>`
+            : "";
+
         if (stateRowsBox) {
             stateRowsBox.innerHTML = hasTel ? `
                 <div class="metric-row"><span>Setup ativo</span><strong>${setupCfgDesc}</strong></div>
                 ${volModRow}
+                ${obM5Row}
                 <div class="metric-row"><span>Contextos BUY</span><strong>${esc(formatCtxLine(v8.ctx_buy))}</strong></div>
                 <div class="metric-row"><span>Contextos SELL</span><strong>${esc(formatCtxLine(v8.ctx_sell))}</strong></div>
                 <div class="metric-row"><span>AVWAP &amp; ATR</span><strong>${avwapDesc}</strong></div>

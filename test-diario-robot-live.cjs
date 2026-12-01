@@ -159,8 +159,8 @@ function boot(options = {}) {
         "Monitor ao vivo, estatísticas/curva e últimos trades devem aparecer antes da Importação manual no final de #view-robot"
     );
     assert.match(html, /diario-pro-plus\.css\?v=20261124-poi-v8/);
-    assert.match(html, /diario-robot-live\.js\?v=20261124-poi-v8/);
-    assert.match(html, /diario-core\.js\?v=20261126-poi-v8-ctx/);
+    assert.match(html, /diario-robot-live\.js\?v=20261201-poi-v8-ob/);
+    assert.match(html, /diario-core\.js\?v=20261201-poi-v8-ob/);
     assert.match(html, /26002801/);
     assert.ok(html.indexOf("diario-robot-live.js") < html.indexOf("diario-core.js"),
         "diario-robot-live.js precisa carregar antes de diario-core.js");
@@ -544,8 +544,133 @@ function boot(options = {}) {
     assert.match(multiCase.html, /Contexto C \(H1\)<\/div>\s*<div class="value">R\$\s150,00<\/div>\s*<div class="meta">2 trades · 100\.0% \(2W\/0L\)<\/div>/);
     assert.match(multiCase.html, /Contexto D \(AVWAP\)<\/div>\s*<div class="value">R\$\s140,00<\/div>\s*<div class="meta">2 trades · 100\.0% \(2W\/0L\)<\/div>/);
     assert.doesNotMatch(multiCase.html, /Abertura Gap/);
+    assert.doesNotMatch(multiCase.html, /OB M5 Linear \(Ridge\)/);
 
-    console.log("PASS: POI Determinístico V8 robot live HTML placement, SQL RLS, guest/missing-table/stale states, real V8 telemetry, D1 target modulation, XSS escape, pause & confirmed flatten controls.");
+    // 10. OB M5 Linear (Ridge) live telemetry, XSS escape, veto labels & KPI breakdown
+    const obLive = boot({
+        initialRow: {
+            telemetry_updated_at: freshIso,
+            telemetry: {
+                engine: "poi_deterministico_v8",
+                robot_name: "SMC POI Deterministico V8",
+                generated_at_utc: freshIso,
+                session_date: "2026-12-01",
+                symbol: "WINZ26",
+                magic: 26002801,
+                v8: {
+                    setup_name: "V8_BC75_AV2",
+                    target_rr: 4.0,
+                    base_target_rr: 4.0,
+                    avg_daily_range_pts: 3500,
+                    vol_mod_enabled: true,
+                    vol_mod_days: 20,
+                    warmup_ready: true,
+                    emergency_paused: false,
+                    operating_state: "OPERACIONAL · MONITORANDO",
+                    ob_m5: {
+                        enabled: true,
+                        model: "OB_M5_RIDGE_SPEED17<svg onload=alert(1)>",
+                        weights: "PROD_2021_2026",
+                        warmup_ready: true,
+                        risk_reward: 2.0,
+                        active_obs: 14,
+                        broken_buy_today: 2,
+                        broken_sell_today: 1,
+                        sess_vwap: 179125,
+                        last_score: -0.0812,
+                        threshold: -0.1503,
+                        approved: 1,
+                        veto_vwap: 2,
+                        veto_ridge: 3,
+                        last_decision: "APROVADO BUY #9 <img src=x>"
+                    }
+                },
+                mt5: { connected: true, mode: "DEMO", magic: 26002801 },
+                daily_stats: {
+                    rejections: {
+                        gate_v8: { total: 5, reasons: { ob_veto_vwap: 2, ob_veto_ridge: 3 } },
+                        risco: { total: 0, reasons: {} }
+                    },
+                    recent_events: [
+                        { time_brt: "10:15:00", kind: "signal_dispatched", category: "ob_m5_ridge", reason: "ob_ok", detail: "" },
+                        { time_brt: "10:12:00", kind: "rejection", category: "ob_m5_ridge", reason: "ob_veto_ridge", detail: "" }
+                    ]
+                }
+            },
+            control: { paused: false, flatten_seq: 0 },
+            control_ack: { paused: false, last_flatten_seq: 0 }
+        }
+    });
+    await obLive.monitor.refresh();
+    const obStateHtml = obLive.node("robotLiveStateRows").innerHTML;
+    assert.match(obStateHtml, /OB M5 Linear/);
+    assert.match(obStateHtml, /OB_M5_RIDGE_SPEED17&lt;svg onload=alert\(1\)&gt;/);
+    assert.doesNotMatch(obStateHtml, /<svg/);
+    assert.match(obStateHtml, /OBs:14 · Liq:2B\/1S · VWAP:179125 · Sc:-0\.0812 \(-0\.150\) · Ok:1 V:2\/3/);
+    assert.match(obLive.node("robotLiveRejections").innerHTML, /OB M5: veto Estágio 1 \(VWAP Dia\)/);
+    assert.match(obLive.node("robotLiveRejections").innerHTML, /OB M5: veto Estágio 2 \(Score Ridge\)/);
+    assert.match(obLive.node("robotLiveEvents").innerHTML, /VETO · OB M5 Ridge/);
+    assert.match(obLive.node("robotLiveEvents").innerHTML, /OB M5 Linear: ordem enviada/);
+
+    const obCoreCase = bootCore([
+        {
+            id: "robo-26002801-9001",
+            date: "2026-12-01T10:00:00-03:00",
+            closeDate: "2026-12-01T10:15:00-03:00",
+            symbol: "WINZ26",
+            side: "long",
+            setupName: "OB_M5_RIDGE_SPEED17",
+            context: "OBM5_IN_VW0.42_SC+0.015",
+            notes: "Ticket 9001 | comment: POI_V8_OBS17_12_M",
+            source: "robo_smc",
+            magic: 26002801,
+            pnl: 240
+        },
+        {
+            id: "robo-26002801-9002",
+            date: "2026-12-01T11:00:00-03:00",
+            closeDate: "2026-12-01T11:10:00-03:00",
+            symbol: "WINZ26",
+            side: "short",
+            setupName: "OB_M5_RIDGE_M5ONLY",
+            context: "OBM5_SW_VW-0.50_SC-0.110",
+            notes: "Ticket 9002 | comment: POI_V8_OBM5_19_M",
+            source: "robo_smc",
+            magic: 26002801,
+            pnl: -120
+        },
+        {
+            id: "robo-26002801-9003",
+            date: "2026-12-01T12:00:00-03:00",
+            closeDate: "2026-12-01T12:20:00-03:00",
+            symbol: "WINZ26",
+            side: "long",
+            setupName: "V8_BC75_AV2",
+            context: "",
+            notes: "Ticket 9003 | comment: POI_V8_OBS17_25_M",
+            source: "robo_smc",
+            magic: 26002801,
+            pnl: 180
+        },
+        {
+            id: "robo-26002801-9004",
+            date: "2026-12-01T14:00:00-03:00",
+            closeDate: "2026-12-01T14:12:00-03:00",
+            symbol: "WINZ26",
+            side: "long",
+            setupName: "V8_BC75_AV2",
+            context: "A:15m B:0 C:0 D:0",
+            source: "robo_smc",
+            magic: 26002801,
+            pnl: 300
+        }
+    ]);
+    assert.match(obCoreCase.html, /OB M5 Linear \(Ridge\)<\/div>\s*<div class="value">R\$\s300,00<\/div>\s*<div class="meta">3 trades · 66\.7% \(2W\/1L\)<\/div>/);
+    assert.match(obCoreCase.html, /Contexto A \(Liq\)<\/div>\s*<div class="value">R\$\s300,00<\/div>\s*<div class="meta">1 trade · 100\.0% \(1W\/0L\)<\/div>/);
+    assert.doesNotMatch(obCoreCase.html, /Contexto B \(M15\)/);
+    assert.doesNotMatch(obCoreCase.html, /Abertura Gap/);
+
+    console.log("PASS: POI Determinístico V8 robot live HTML placement, SQL RLS, guest/missing-table/stale states, real V8 telemetry, D1 target modulation, OB M5 Linear Ridge telemetry & KPIs, XSS escape, pause & confirmed flatten controls.");
 })().catch((err) => {
     console.error(err);
     process.exitCode = 1;
