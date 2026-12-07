@@ -160,7 +160,7 @@ function boot(options = {}) {
     );
     assert.match(html, /diario-pro-plus\.css\?v=20261124-poi-v8/);
     assert.match(html, /diario-robot-live\.js\?v=20261201-poi-v8-ob/);
-    assert.match(html, /diario-core\.js\?v=20261201-poi-v8-ob/);
+    assert.match(html, /diario-core\.js\?v=20261207-poi-v8-m1/);
     assert.match(html, /26002801/);
     assert.ok(html.indexOf("diario-robot-live.js") < html.indexOf("diario-core.js"),
         "diario-robot-live.js precisa carregar antes de diario-core.js");

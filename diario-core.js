@@ -28,11 +28,14 @@ const state = {
     chartDay: null,
     fees: { cripto: 0, win: 0, wdo: 0 },
     robot: { magic: 26002801, symbol: "" },
+    robotM1: { magic: 26002803, symbol: "" },
     editAttachment: null
 };
 
 const ROBOT_DEFAULTS = { magic: 26002801, symbol: "" };
+const ROBOT_M1_DEFAULTS = { magic: 26002803, symbol: "" };
 const ROBOT_STORAGE_KEY = "diarioProRobot_v1";
+const ROBOT_M1_STORAGE_KEY = "diarioProRobotM1_v1";
 const ROBOT_SOURCE = "robo_smc";
 
 function loadRobotConfig() {
@@ -46,6 +49,20 @@ function loadRobotConfig() {
 
 function persistRobotConfig() {
     localStorage.setItem(ROBOT_STORAGE_KEY, JSON.stringify(state.robot));
+}
+
+function loadRobotM1Config() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(ROBOT_M1_STORAGE_KEY) || "{}");
+        const cfg = { ...ROBOT_M1_DEFAULTS, ...saved };
+        if (!Number(cfg.magic)) cfg.magic = ROBOT_M1_DEFAULTS.magic;
+        return cfg;
+    }
+    catch (e) { return { ...ROBOT_M1_DEFAULTS }; }
+}
+
+function persistRobotM1Config() {
+    localStorage.setItem(ROBOT_M1_STORAGE_KEY, JSON.stringify(state.robotM1));
 }
 
 function isRobotTrade(t) { return t?.source === ROBOT_SOURCE; }
@@ -447,7 +464,7 @@ function tradeNetPnl(trade) {
     return Number(trade?.pnl || 0) - tradeFees(trade);
 }
 
-function parseRobotCsv(text) {
+function parseRobotCsv(text, symFilterOverride = state.robot.symbol, fallbackMagic = state.robot.magic || 26002801) {
     const lines = text.trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
     if (lines.length < 2) return [];
     const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
@@ -456,9 +473,9 @@ function parseRobotCsv(text) {
         const cols = line.split(",");
         return { get: (name) => (cols[idx(name)] ?? "").trim() };
     });
-    const symFilter = String(state.robot.symbol || "").trim().toUpperCase();
+    const symFilter = String(symFilterOverride || "").trim().toUpperCase();
     return rows
-        .map((r) => robotRowToTrade(r))
+        .map((r) => robotRowToTrade(r, fallbackMagic))
         .filter(Boolean)
         .filter((t) => !symFilter || t.symbol === symFilter);
 }
@@ -470,7 +487,7 @@ function parseMt5Date(s) {
     return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0))).toISOString();
 }
 
-function robotRowToTrade(r) {
+function robotRowToTrade(r, fallbackMagic = state.robot.magic || 26002801) {
     const ticket = r.get("ticket");
     if (!ticket) return null;
     const type = r.get("type");
@@ -485,7 +502,7 @@ function robotRowToTrade(r) {
     const tp = Number(r.get("tp") || 0);
     const volume = Number(r.get("volume") || 0);
     const symbol = String(r.get("symbol") || "").toUpperCase();
-    const magic = Number(r.get("magic") || state.robot.magic || 26002801);
+    const magic = Number(r.get("magic") || fallbackMagic || 26002801);
     const score = Number(r.get("score") || 0);
     const threshold = Number(r.get("threshold") || 0);
     const setupName = String(r.get("setup") || r.get("ob_type") || "").trim();
@@ -555,14 +572,16 @@ function isDuplicateRobotTradeSameMagic(existing, incoming) {
     return false;
 }
 
-async function importRobotFile(file) {
+async function importRobotCsvFor(file, cfg, hintElId) {
     if (!file) { toast("Selecione um arquivo CSV"); return; }
+    const hintEl = $(hintElId);
     let text;
     try { text = await file.text(); }
     catch (e) { alert("Falha ao ler arquivo: " + e.message); return; }
-    const parsed = parseRobotCsv(text);
+    const fallbackMagic = Number(cfg?.magic || 26002801);
+    const parsed = parseRobotCsv(text, cfg?.symbol || "", fallbackMagic);
     if (!parsed.length) {
-        $("robotImportHint").innerHTML = `<span style="color:var(--red)">Nenhum trade compatível encontrado no CSV.</span>`;
+        if (hintEl) hintEl.innerHTML = `<span style="color:var(--red)">Nenhum trade compatível encontrado no CSV.</span>`;
         return;
     }
 
@@ -577,7 +596,7 @@ async function importRobotFile(file) {
         const dup = existingRobos.find((ex) => isDuplicateRobotTradeSameMagic(ex, t));
         if (dup) {
             duplicates++;
-            dupMagics.add(Number(t.magic || 26002801));
+            dupMagics.add(Number(t.magic || fallbackMagic));
             continue;
         }
         if (byId.has(t.id)) {
@@ -587,7 +606,7 @@ async function importRobotFile(file) {
         existingRobos.push(t);
         byId.set(t.id, t);
         added++;
-        addedMagics.add(Number(t.magic || 26002801));
+        addedMagics.add(Number(t.magic || fallbackMagic));
         toUpsert.push(t);
     }
 
@@ -597,7 +616,7 @@ async function importRobotFile(file) {
 
     let cloudFailed = 0;
     if (added > 0 && canUseCloud()) {
-        $("robotImportHint").textContent = `Sincronizando ${toUpsert.length} novo(s) trade(s) na nuvem...`;
+        if (hintEl) hintEl.textContent = `Sincronizando ${toUpsert.length} novo(s) trade(s) na nuvem...`;
         const results = await Promise.all(toUpsert.map((t) => upsertTradeCloud(t)));
         cloudFailed = results.filter((r) => !r.ok).length;
     }
@@ -609,10 +628,12 @@ async function importRobotFile(file) {
         ? `<strong>${added}</strong> novo(s) trade(s) somado(s) à curva (Magic ${[...addedMagics].join(", ")})`
         : `Nenhum trade inédito para somar`;
 
-    $("robotImportHint").innerHTML = `
-        ${dupMsg}${addMsg}${cloudFailed ? ` · <span style="color:var(--red)">${cloudFailed} falharam na nuvem</span>` : ""}
-        ${added > 0 ? (canUseCloud() ? " · sincronizado no Supabase" : " · salvo localmente") : ""}
-    `;
+    if (hintEl) {
+        hintEl.innerHTML = `
+            ${dupMsg}${addMsg}${cloudFailed ? ` · <span style="color:var(--red)">${cloudFailed} falharam na nuvem</span>` : ""}
+            ${added > 0 ? (canUseCloud() ? " · sincronizado no Supabase" : " · salvo localmente") : ""}
+        `;
+    }
     if (duplicates > 0) {
         toast(`⚠️ ${duplicates} duplicado(s) (mesma data/magic) · +${added} somado(s)`);
     } else {
@@ -621,18 +642,28 @@ async function importRobotFile(file) {
     renderAll();
 }
 
-let s_lastSyncedCloudCount = -1;
-window.syncRobotTradesFromLive = function (recentTrades, accumulatedCount) {
+async function importRobotFile(file) {
+    return importRobotCsvFor(file, state.robot, "robotImportHint");
+}
+
+async function importRobotM1File(file) {
+    return importRobotCsvFor(file, state.robotM1, "robotM1ImportHint");
+}
+
+const s_lastSyncedCloudCountByMagic = new Map();
+window.syncRobotTradesFromLive = function (recentTrades, accumulatedCount, expectedMagic) {
     let changed = false;
+    const expMagic = Number(expectedMagic || 0);
+    const fallbackMagic = expMagic || 26002801;
     const accCnt = Number(accumulatedCount || 0);
     if (Array.isArray(recentTrades) && recentTrades.length > 0) {
         const liveIds = new Set(recentTrades.map((r) => r && r.id).filter(Boolean));
-        const liveMagics = new Set(recentTrades.map((r) => Number(r?.magic || 26002801)).filter(Boolean));
+        const liveMagics = new Set(recentTrades.map((r) => Number(r?.magic || fallbackMagic)).filter(Boolean));
         if (accCnt > 0 && recentTrades.length >= accCnt) {
             const beforeLen = state.trades.length;
             state.trades = state.trades.filter((t) => {
                 if (!isRobotTrade(t)) return true;
-                const m = Number(t.magic || 26002801);
+                const m = Number(t.magic || fallbackMagic);
                 if (!liveMagics.has(m)) return true;
                 return liveIds.has(t.id);
             });
@@ -661,10 +692,11 @@ window.syncRobotTradesFromLive = function (recentTrades, accumulatedCount) {
         saveTrades();
         renderAll();
     }
-    if (accCnt > 0 && accCnt !== s_lastSyncedCloudCount && canUseCloud()) {
-        const currentRoboCnt = robotTrades().length;
+    const trackKey = expMagic || 0;
+    if (accCnt > 0 && accCnt !== s_lastSyncedCloudCountByMagic.get(trackKey) && canUseCloud()) {
+        const currentRoboCnt = robotTrades().filter((t) => !expMagic || Number(t.magic || 0) === expMagic).length;
         if (currentRoboCnt < accCnt) {
-            s_lastSyncedCloudCount = accCnt;
+            s_lastSyncedCloudCountByMagic.set(trackKey, accCnt);
             loadCloudTrades().catch(() => {});
         }
     }
@@ -686,25 +718,43 @@ function purgeRobotTrades() {
     }
 }
 
-function renderRobot() {
-    if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.render();
-    $("fRobotMagic").value = state.robot.magic ?? "";
-    $("fRobotSymbol").value = state.robot.symbol ?? "";
+function purgeRobotM1Trades() {
+    const targetMagic = Number(state.robotM1.magic || ROBOT_M1_DEFAULTS.magic);
+    if (!confirm(`Apagar SOMENTE os trades do Magic ${targetMagic} (POI V8 NL + Modelo #1)? Trades de outros Magics e trades manuais não serão tocados.`)) return;
+    const removed = robotTrades().filter((t) => Number(t.magic || 0) === targetMagic);
+    if (!removed.length) {
+        toast(`Nenhum trade encontrado para o Magic ${targetMagic}`);
+        return;
+    }
+    const removeIds = new Set(removed.map((t) => t.id));
+    state.trades = state.trades.filter((t) => !removeIds.has(t.id));
+    saveTrades();
+    if (canUseCloud()) {
+        Promise.all(removed.map((t) => deleteTradeCloud(t.id))).then(() => {
+            toast(`${removed.length} trades do Magic ${targetMagic} removidos`);
+            renderAll();
+        });
+    } else {
+        toast(`${removed.length} trades do Magic ${targetMagic} removidos (local)`);
+        renderAll();
+    }
+}
 
-    const magicFilter = Number(state.robot.magic || 0);
-    const symFilter = String(state.robot.symbol || "").trim().toUpperCase();
-    const robos = [...robotTrades()]
-        .filter((t) => !magicFilter || Number(t.magic || 0) === magicFilter)
-        .filter((t) => !symFilter || String(t.symbol || "").toUpperCase() === symFilter)
-        .sort((a, b) => new Date(a.closeDate || a.date) - new Date(b.closeDate || b.date));
+let s_lastRobotEquity = null;
+let s_lastRobotM1Equity = null;
+
+function buildRobotKpisAndTable({ robos, fallbackMagic, summaryId, kpisId, canvasId, tradesBoxId, emptySummary, emptyHtml, extraCardsFn, onEquity }) {
+    const sumEl = $(summaryId);
+    const kpiEl = $(kpisId);
+    const boxEl = $(tradesBoxId);
+    if (!sumEl || !kpiEl || !boxEl) return;
+
     if (!robos.length) {
-        $("robotSummary").textContent = magicFilter
-            ? `Aguardando trades do POI Determinístico V8 (Magic ${magicFilter}) via Supabase`
-            : "Aguardando trades sincronizados do Supabase (ou importe CSV abaixo)";
-        $("robotKpis").innerHTML = "";
-        $("robotTradesBox").innerHTML = `<div class="panel-body"><span class="muted">Os trades fechados pelo POI Determinístico V8 no MT5 aparecerão aqui automaticamente via Supabase.</span></div>`;
-        const c = $("robotEquityCanvas");
-        if (c.getContext) { const ctx = c.getContext("2d"); ctx.clearRect(0, 0, c.width, c.height); }
+        sumEl.textContent = emptySummary;
+        kpiEl.innerHTML = "";
+        boxEl.innerHTML = emptyHtml;
+        const c = $(canvasId);
+        if (c && c.getContext) { const ctx = c.getContext("2d"); ctx.clearRect(0, 0, c.width, c.height); }
         return;
     }
 
@@ -728,11 +778,11 @@ function renderRobot() {
 
     const first = new Date(robos[0].closeDate || robos[0].date);
     const last = new Date(robos[robos.length - 1].closeDate || robos[robos.length - 1].date);
-    const distinctMagics = [...new Set(robos.map((t) => Number(t.magic || state.robot.magic || 26002801)).filter(Boolean))];
+    const distinctMagics = [...new Set(robos.map((t) => Number(t.magic || fallbackMagic)).filter(Boolean))];
     const magicLabel = distinctMagics.length > 1
         ? `magics ${distinctMagics.join(" + ")} (somados)`
-        : `magic ${distinctMagics[0] || state.robot.magic || 26002801}`;
-    $("robotSummary").textContent = `${robos.length} trades · ${first.toLocaleDateString("pt-BR")} → ${last.toLocaleDateString("pt-BR")} · ${magicLabel}`;
+        : `magic ${distinctMagics[0] || fallbackMagic}`;
+    sumEl.textContent = `${robos.length} trades · ${first.toLocaleDateString("pt-BR")} → ${last.toLocaleDateString("pt-BR")} · ${magicLabel}`;
 
     const cls = (v) => v > 0 ? "win" : v < 0 ? "loss" : "neutral";
     const kpis = [
@@ -754,53 +804,10 @@ function renderRobot() {
         const swinrate = sdec ? (sw / sdec) * 100 : 0;
         return { count: subset.length, pnl: stot, winrate: swinrate, wins: sw, losses: sl, bes: sb };
     };
-    const isGapTrade = (t) => {
-        const setup = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""}`;
-        const ctx = String(t.context || "");
-        const notes = String(t.notes || "");
-        return /ABERTURA_GAP/i.test(setup) || /^GAP[+\-\d]/i.test(ctx.trim()) || /POI_V8_ABG_/i.test(notes);
-    };
-    const isObM5Trade = (t) => {
-        const setup = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""}`;
-        const ctx = String(t.context || "").trim();
-        const notes = String(t.notes || "");
-        const tags = Array.isArray(t.tags) ? t.tags.join(" ") : "";
-        return /\bOB_M5(?:_|\b)/i.test(setup) || /^OBM5_/i.test(ctx) || /(?:OBS17_|OBM5_|OBVW_|OBBS_)/i.test(notes) || /\bob_m5/i.test(tags);
-    };
-    const hasCtx = (t, letter) => {
-        if (isGapTrade(t) || isObM5Trade(t)) return false;
-        const raw = String(t.context || "").trim();
-        if (!raw) return false;
-        const kv = raw.match(new RegExp(`\\b${letter}\\s*:\\s*([^\\s,;|·]+)`, "i"));
-        if (kv) {
-            const val = kv[1].trim();
-            if (!val || val === "-" || val === "0" || /^0+[a-z]*$/i.test(val) || /^(false|off|no|nao|não)$/i.test(val)) {
-                return false;
-            }
-            const num = Number(val.replace(/[^\d.-]/g, ""));
-            if (Number.isFinite(num) && /\d/.test(val)) return num > 0;
-            return true;
-        }
-        return new RegExp(`(?:^|[\\s+,;|/·])${letter}(?=$|[\\s+,;|/·])`, "i").test(raw);
-    };
-    const sCtxA = splitStats(robos.filter((t) => hasCtx(t, "A")));
-    const sCtxB = splitStats(robos.filter((t) => hasCtx(t, "B")));
-    const sCtxC = splitStats(robos.filter((t) => hasCtx(t, "C")));
-    const sCtxD = splitStats(robos.filter((t) => hasCtx(t, "D")));
-    const sGap = splitStats(robos.filter(isGapTrade));
-    const sObM5 = splitStats(robos.filter(isObM5Trade));
+    const extraKpis = extraCardsFn ? extraCardsFn(robos, splitStats, cls) : [];
+    const allKpis = [...kpis, ...extraKpis];
 
-    const fmtCardMeta = (s) => `${s.count} ${s.count === 1 ? "trade" : "trades"} · ${fmtPct(s.winrate)} (${s.wins}W/${s.losses}L)`;
-    const ctxKpis = [];
-    if (sCtxA) ctxKpis.push({ label: "Contexto A (Liq)", value: fmtCurrency(sCtxA.pnl), meta: fmtCardMeta(sCtxA), cls: cls(sCtxA.pnl) });
-    if (sCtxB) ctxKpis.push({ label: "Contexto B (M15)", value: fmtCurrency(sCtxB.pnl), meta: fmtCardMeta(sCtxB), cls: cls(sCtxB.pnl) });
-    if (sCtxC) ctxKpis.push({ label: "Contexto C (H1)", value: fmtCurrency(sCtxC.pnl), meta: fmtCardMeta(sCtxC), cls: cls(sCtxC.pnl) });
-    if (sCtxD) ctxKpis.push({ label: "Contexto D (AVWAP)", value: fmtCurrency(sCtxD.pnl), meta: fmtCardMeta(sCtxD), cls: cls(sCtxD.pnl) });
-    if (sGap) ctxKpis.push({ label: "Abertura Gap", value: fmtCurrency(sGap.pnl), meta: fmtCardMeta(sGap), cls: cls(sGap.pnl) });
-    if (sObM5) ctxKpis.push({ label: "OB M5 Linear (Ridge)", value: fmtCurrency(sObM5.pnl), meta: fmtCardMeta(sObM5), cls: cls(sObM5.pnl) });
-    const allKpis = [...kpis, ...ctxKpis];
-
-    $("robotKpis").innerHTML = allKpis.map((k) => `
+    kpiEl.innerHTML = allKpis.map((k) => `
         <div class="kpi-card ${k.cls}">
             <div class="label">${k.label}</div>
             <div class="value">${k.value}</div>
@@ -808,10 +815,18 @@ function renderRobot() {
         </div>
     `).join("");
 
-    requestAnimationFrame(() => drawRobotEquity(pnls, robos));
+    requestAnimationFrame(() => {
+        const eq = [0];
+        pnls.forEach((p) => eq.push(eq[eq.length - 1] + p));
+        const dates = ["Início"];
+        (robos || []).forEach((t) => dates.push(fmtDateShort(t.closeDate || t.date)));
+        const snap = { eq, dates, color: "#2ddb8a" };
+        if (onEquity) onEquity(snap);
+        drawCapitalCurve(canvasId, eq, dates, { color: "#2ddb8a" });
+    });
 
     const last30 = [...robos].reverse().slice(0, 30);
-    $("robotTradesBox").innerHTML = `
+    boxEl.innerHTML = `
         <div class="panel-body" style="overflow-x:auto;">
             <table>
                 <thead><tr>
@@ -825,7 +840,7 @@ function renderRobot() {
                     <tr>
                         <td>${new Date(t.date).toLocaleString("pt-BR")}</td>
                         <td>${escapeHtml(t.ticket || "")}</td>
-                        <td class="muted">${escapeHtml(String(t.magic || 26002801))}</td>
+                        <td class="muted">${escapeHtml(String(t.magic || fallbackMagic))}</td>
                         <td>${escapeHtml(t.symbol)}</td>
                         <td>${t.side === "long" ? "Compra" : "Venda"}</td>
                         <td>${escapeHtml(t.setupName || t.obType || t.setup || "-")}</td>
@@ -843,14 +858,134 @@ function renderRobot() {
     `;
 }
 
-let s_lastRobotEquity = null;
-function drawRobotEquity(pnls, robos) {
-    const eq = [0];
-    pnls.forEach((p) => eq.push(eq[eq.length - 1] + p));
-    const dates = ["Início"];
-    (robos || []).forEach((t) => dates.push(fmtDateShort(t.closeDate || t.date)));
-    s_lastRobotEquity = { eq, dates, color: "#2ddb8a" };
-    drawCapitalCurve("robotEquityCanvas", eq, dates, { color: "#2ddb8a" });
+function hasV8ContextLetter(t, letter) {
+    const raw = String(t.context || "").trim();
+    if (!raw) return false;
+    const kv = raw.match(new RegExp(`\\b${letter}\\s*:\\s*([^\\s,;|·]+)`, "i"));
+    if (kv) {
+        const val = kv[1].trim();
+        if (!val || val === "-" || val === "0" || /^0+[a-z]*$/i.test(val) || /^(false|off|no|nao|não)$/i.test(val)) {
+            return false;
+        }
+        const num = Number(val.replace(/[^\d.-]/g, ""));
+        if (Number.isFinite(num) && /\d/.test(val)) return num > 0;
+        return true;
+    }
+    return new RegExp(`(?:^|[\\s+,;|/·])${letter}(?=$|[\\s+,;|/·])`, "i").test(raw);
+}
+
+function renderRobot() {
+    if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.render();
+    $("fRobotMagic").value = state.robot.magic ?? "";
+    $("fRobotSymbol").value = state.robot.symbol ?? "";
+
+    const magicFilter = Number(state.robot.magic || 0);
+    const symFilter = String(state.robot.symbol || "").trim().toUpperCase();
+    const robos = [...robotTrades()]
+        .filter((t) => !magicFilter || Number(t.magic || 0) === magicFilter)
+        .filter((t) => !symFilter || String(t.symbol || "").toUpperCase() === symFilter)
+        .sort((a, b) => new Date(a.closeDate || a.date) - new Date(b.closeDate || b.date));
+
+    const isGapTrade = (t) => {
+        const setup = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""}`;
+        const ctx = String(t.context || "");
+        const notes = String(t.notes || "");
+        return /ABERTURA_GAP/i.test(setup) || /^GAP[+\-\d]/i.test(ctx.trim()) || /POI_V8_ABG_/i.test(notes);
+    };
+    const isObM5Trade = (t) => {
+        const setup = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""}`;
+        const ctx = String(t.context || "").trim();
+        const notes = String(t.notes || "");
+        const tags = Array.isArray(t.tags) ? t.tags.join(" ") : "";
+        return /\bOB_M5(?:_|\b)/i.test(setup) || /^OBM5_/i.test(ctx) || /(?:OBS17_|OBM5_|OBVW_|OBBS_)/i.test(notes) || /\bob_m5/i.test(tags);
+    };
+
+    buildRobotKpisAndTable({
+        robos,
+        fallbackMagic: state.robot.magic || 26002801,
+        summaryId: "robotSummary",
+        kpisId: "robotKpis",
+        canvasId: "robotEquityCanvas",
+        tradesBoxId: "robotTradesBox",
+        emptySummary: magicFilter
+            ? `Aguardando trades do POI Determinístico V8 (Magic ${magicFilter}) via Supabase`
+            : "Aguardando trades sincronizados do Supabase (ou importe CSV abaixo)",
+        emptyHtml: `<div class="panel-body"><span class="muted">Os trades fechados pelo POI Determinístico V8 no MT5 aparecerão aqui automaticamente via Supabase.</span></div>`,
+        onEquity: (snap) => { s_lastRobotEquity = snap; },
+        extraCardsFn: (list, splitStats, cls) => {
+            const hasCtx = (t, letter) => !isGapTrade(t) && !isObM5Trade(t) && hasV8ContextLetter(t, letter);
+            const fmtCardMeta = (s) => `${s.count} ${s.count === 1 ? "trade" : "trades"} · ${fmtPct(s.winrate)} (${s.wins}W/${s.losses}L)`;
+            const ctxKpis = [];
+            const sCtxA = splitStats(list.filter((t) => hasCtx(t, "A")));
+            const sCtxB = splitStats(list.filter((t) => hasCtx(t, "B")));
+            const sCtxC = splitStats(list.filter((t) => hasCtx(t, "C")));
+            const sCtxD = splitStats(list.filter((t) => hasCtx(t, "D")));
+            const sGap = splitStats(list.filter(isGapTrade));
+            const sObM5 = splitStats(list.filter(isObM5Trade));
+            if (sCtxA) ctxKpis.push({ label: "Contexto A (Liq)", value: fmtCurrency(sCtxA.pnl), meta: fmtCardMeta(sCtxA), cls: cls(sCtxA.pnl) });
+            if (sCtxB) ctxKpis.push({ label: "Contexto B (M15)", value: fmtCurrency(sCtxB.pnl), meta: fmtCardMeta(sCtxB), cls: cls(sCtxB.pnl) });
+            if (sCtxC) ctxKpis.push({ label: "Contexto C (H1)", value: fmtCurrency(sCtxC.pnl), meta: fmtCardMeta(sCtxC), cls: cls(sCtxC.pnl) });
+            if (sCtxD) ctxKpis.push({ label: "Contexto D (AVWAP)", value: fmtCurrency(sCtxD.pnl), meta: fmtCardMeta(sCtxD), cls: cls(sCtxD.pnl) });
+            if (sGap) ctxKpis.push({ label: "Abertura Gap", value: fmtCurrency(sGap.pnl), meta: fmtCardMeta(sGap), cls: cls(sGap.pnl) });
+            if (sObM5) ctxKpis.push({ label: "OB M5 Linear (Ridge)", value: fmtCurrency(sObM5.pnl), meta: fmtCardMeta(sObM5), cls: cls(sObM5.pnl) });
+            return ctxKpis;
+        }
+    });
+}
+
+function renderRobotM1() {
+    if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.render();
+    if (!$("fRobotM1Magic") || !$("fRobotM1Symbol")) return;
+    const magicFilter = Number(state.robotM1.magic || ROBOT_M1_DEFAULTS.magic);
+    $("fRobotM1Magic").value = magicFilter;
+    $("fRobotM1Symbol").value = state.robotM1.symbol ?? "";
+
+    const symFilter = String(state.robotM1.symbol || "").trim().toUpperCase();
+    const robos = [...robotTrades()]
+        .filter((t) => Number(t.magic || 0) === magicFilter)
+        .filter((t) => !symFilter || String(t.symbol || "").toUpperCase() === symFilter)
+        .sort((a, b) => new Date(a.closeDate || a.date) - new Date(b.closeDate || b.date));
+
+    const matchM1Branch = (t, branch) => {
+        const s = `${t.setupName || ""} ${t.setup || ""} ${t.obType || ""} ${t.notes || ""}`;
+        if (branch === "OB50") return /\bM1_OB50/i.test(s) || /_M1O_/i.test(s);
+        if (branch === "RET50") return /\bM1_RET50/i.test(s) || /_M1R_/i.test(s);
+        if (branch === "POI") return /\bM1_POI/i.test(s) || /_M1P_/i.test(s);
+        return false;
+    };
+    const isM1Trade = (t) => matchM1Branch(t, "OB50") || matchM1Branch(t, "RET50") || matchM1Branch(t, "POI");
+
+    buildRobotKpisAndTable({
+        robos,
+        fallbackMagic: magicFilter,
+        summaryId: "robotM1Summary",
+        kpisId: "robotM1Kpis",
+        canvasId: "robotM1EquityCanvas",
+        tradesBoxId: "robotM1TradesBox",
+        emptySummary: `Aguardando trades do POI V8 NL + Modelo #1 (Magic ${magicFilter}) via Supabase`,
+        emptyHtml: `<div class="panel-body"><span class="muted">Os trades fechados pelo SMC_POI_V8_Plus_M1_EA (Magic ${magicFilter}) aparecerão aqui automaticamente via Supabase.</span></div>`,
+        onEquity: (snap) => { s_lastRobotM1Equity = snap; },
+        extraCardsFn: (list, splitStats, cls) => {
+            const hasCtx = (t, letter) => !isM1Trade(t) && hasV8ContextLetter(t, letter);
+            const fmtCardMeta = (s) => `${s.count} ${s.count === 1 ? "trade" : "trades"} · ${fmtPct(s.winrate)} (${s.wins}W/${s.losses}L)`;
+            const ctxKpis = [];
+            const sCtxA = splitStats(list.filter((t) => hasCtx(t, "A")));
+            const sCtxB = splitStats(list.filter((t) => hasCtx(t, "B")));
+            const sCtxC = splitStats(list.filter((t) => hasCtx(t, "C")));
+            const sCtxD = splitStats(list.filter((t) => hasCtx(t, "D")));
+            const sM1Ob = splitStats(list.filter((t) => matchM1Branch(t, "OB50")));
+            const sM1Ret = splitStats(list.filter((t) => matchM1Branch(t, "RET50")));
+            const sM1Poi = splitStats(list.filter((t) => matchM1Branch(t, "POI")));
+            if (sCtxA) ctxKpis.push({ label: "Contexto A (Liq)", value: fmtCurrency(sCtxA.pnl), meta: fmtCardMeta(sCtxA), cls: cls(sCtxA.pnl) });
+            if (sCtxB) ctxKpis.push({ label: "Contexto B (M15)", value: fmtCurrency(sCtxB.pnl), meta: fmtCardMeta(sCtxB), cls: cls(sCtxB.pnl) });
+            if (sCtxC) ctxKpis.push({ label: "Contexto C (H1)", value: fmtCurrency(sCtxC.pnl), meta: fmtCardMeta(sCtxC), cls: cls(sCtxC.pnl) });
+            if (sCtxD) ctxKpis.push({ label: "Contexto D (AVWAP)", value: fmtCurrency(sCtxD.pnl), meta: fmtCardMeta(sCtxD), cls: cls(sCtxD.pnl) });
+            if (sM1Ob) ctxKpis.push({ label: "M1 OB 50% (2R)", value: fmtCurrency(sM1Ob.pnl), meta: fmtCardMeta(sM1Ob), cls: cls(sM1Ob.pnl) });
+            if (sM1Ret) ctxKpis.push({ label: "M1 RET 50% (2R)", value: fmtCurrency(sM1Ret.pnl), meta: fmtCardMeta(sM1Ret), cls: cls(sM1Ret.pnl) });
+            if (sM1Poi) ctxKpis.push({ label: "M1 POI [D..F] (4R)", value: fmtCurrency(sM1Poi.pnl), meta: fmtCardMeta(sM1Poi), cls: cls(sM1Poi.pnl) });
+            return ctxKpis;
+        }
+    });
 }
 
 function redrawChartsForView() {
@@ -860,6 +995,9 @@ function redrawChartsForView() {
     } else if (state.view === "robot") {
         if (s_lastRobotEquity)
             drawCapitalCurve("robotEquityCanvas", s_lastRobotEquity.eq, s_lastRobotEquity.dates, { color: s_lastRobotEquity.color });
+    } else if (state.view === "robot-m1") {
+        if (s_lastRobotM1Equity)
+            drawCapitalCurve("robotM1EquityCanvas", s_lastRobotM1Equity.eq, s_lastRobotM1Equity.dates, { color: s_lastRobotM1Equity.color });
     } else if (state.view === "stats") {
         drawHour();
     }
@@ -906,7 +1044,8 @@ function switchView(view) {
         stats: ["Estatísticas", "Métricas avançadas e análises"],
         journal: ["Diário", "Notas e revisão por trade"],
         fees: ["Taxas", "Configuração por categoria de ativo"],
-        robot: ["Robô SMC", "Import automático dos trades do MT5"]
+        robot: ["Robô SMC", "Import automático dos trades do MT5"],
+        "robot-m1": ["Robô V8 + M1", "POI Determinístico V8 NL + Modelo #1 (Magic 26002803)"]
     };
     const [t, s] = titles[view] || titles.dashboard;
     $("viewTitle").textContent = t;
@@ -918,6 +1057,7 @@ function switchView(view) {
     }
     renderAll();
     if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.syncViewState();
+    if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.syncViewState();
 }
 
 function localDateTimeValue(value = new Date()) {
@@ -2077,6 +2217,8 @@ function renderAll() {
         renderFees();
     } else if (state.view === "robot") {
         renderRobot();
+    } else if (state.view === "robot-m1") {
+        renderRobotM1();
     }
 }
 
@@ -2435,6 +2577,38 @@ function bindEvents() {
     });
 
     $("btnRobotPurge").addEventListener("click", purgeRobotTrades);
+
+    if ($("btnRobotM1SaveCfg")) {
+        $("btnRobotM1SaveCfg").addEventListener("click", async () => {
+            state.robotM1 = {
+                magic: Number($("fRobotM1Magic").value || ROBOT_M1_DEFAULTS.magic),
+                symbol: String($("fRobotM1Symbol").value || "").trim().toUpperCase()
+            };
+            persistRobotM1Config();
+            if (canUseCloud()) {
+                const result = await saveCloudSettings();
+                toast(result.ok ? "Config V8+M1 salva · sincronizado" : `Salvo local. Nuvem falhou: ${result.message}`);
+            } else {
+                toast("Config V8+M1 salva (local)");
+            }
+            renderAll();
+        });
+    }
+    if ($("btnRobotM1Import")) {
+        $("btnRobotM1Import").addEventListener("click", async () => {
+            state.robotM1 = {
+                magic: Number($("fRobotM1Magic").value || ROBOT_M1_DEFAULTS.magic),
+                symbol: String($("fRobotM1Symbol").value || "").trim().toUpperCase()
+            };
+            persistRobotM1Config();
+            const file = $("fRobotM1File").files[0];
+            if (!file) { toast("Escolha o CSV antes de importar"); return; }
+            await importRobotM1File(file);
+        });
+    }
+    if ($("btnRobotM1Purge")) {
+        $("btnRobotM1Purge").addEventListener("click", purgeRobotM1Trades);
+    }
     $("modalBackdrop").addEventListener("click", (e) => {
         if (e.target === $("modalBackdrop")) closeModal();
     });
@@ -2558,8 +2732,10 @@ async function initCloud() {
             loadCloudTrades();
             loadCloudSettings();
             if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.onAuthChanged(true);
-        } else if (typeof RobotLiveMonitor !== "undefined") {
-            RobotLiveMonitor.onAuthChanged(false);
+            if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.onAuthChanged(true);
+        } else {
+            if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.onAuthChanged(false);
+            if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.onAuthChanged(false);
         }
     });
     updateCloudUi();
@@ -2567,6 +2743,7 @@ async function initCloud() {
         await loadCloudTrades();
         await loadCloudSettings();
         if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.onAuthChanged(true);
+        if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.onAuthChanged(true);
     }
 }
 
@@ -2601,6 +2778,7 @@ async function signInCloud() {
         await loadCloudTrades();
         await loadCloudSettings();
         if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.onAuthChanged(true);
+        if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.onAuthChanged(true);
     }
 }
 
@@ -2619,6 +2797,7 @@ async function signOutCloud() {
     currentSession = null;
     updateCloudUi();
     if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.onAuthChanged(false);
+    if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.onAuthChanged(false);
     toast("Sessão encerrada");
 }
 
@@ -2790,7 +2969,13 @@ async function loadCloudSettings() {
             state.robot = loadedRobot;
             persistRobotConfig();
         }
-        if (state.view === "fees" || state.view === "robot") renderAll();
+        if (data?.payload?.robotM1) {
+            const loadedM1 = { ...ROBOT_M1_DEFAULTS, ...data.payload.robotM1 };
+            if (!Number(loadedM1.magic)) loadedM1.magic = ROBOT_M1_DEFAULTS.magic;
+            state.robotM1 = loadedM1;
+            persistRobotM1Config();
+        }
+        if (state.view === "fees" || state.view === "robot" || state.view === "robot-m1") renderAll();
         else renderAll();
     } catch (err) {
         console.warn("loadCloudSettings exception:", err);
@@ -2804,7 +2989,7 @@ async function saveCloudSettings() {
             .from("user_settings")
             .upsert({
                 user_id: currentUser.id,
-                payload: { fees: state.fees, robot: state.robot },
+                payload: { fees: state.fees, robot: state.robot, robotM1: state.robotM1 },
                 updated_at: new Date().toISOString()
             });
         if (error) return { ok: false, message: error.message };
@@ -2903,8 +3088,10 @@ if (typeof DiaryArchives !== "undefined") DiaryArchives.init();
 if (typeof ProfitTrades !== "undefined") ProfitTrades.init();
 if (typeof StatChecklist !== "undefined") StatChecklist.init();
 if (typeof RobotLiveMonitor !== "undefined") RobotLiveMonitor.init();
+if (typeof RobotM1LiveMonitor !== "undefined") RobotM1LiveMonitor.init();
 state.fees = loadFees();
 state.robot = loadRobotConfig();
+state.robotM1 = loadRobotM1Config();
 bindNav();
 bindEvents();
 bindCloudEvents();

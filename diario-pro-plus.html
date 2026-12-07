@@ -927,6 +927,7 @@ tbody tr:hover { background: rgba(123, 92, 255, 0.05); }
         <button class="nav-item" data-view="journal" type="button">Diário</button>
         <button class="nav-item" data-view="fees" type="button">Taxas</button>
         <button class="nav-item" data-view="robot" type="button">Robô SMC</button>
+        <button class="nav-item" data-view="robot-m1" type="button">Robô V8 + M1</button>
         <button class="nav-item" data-view="backtests" type="button">Backtests</button>
         <div class="nav-divider"></div>
         <button class="nav-item" data-view="checklist" type="button">Checklist de Trade</button>
@@ -1221,6 +1222,102 @@ tbody tr:hover { background: rgba(123, 92, 255, 0.05); }
             </div>
         </section>
 
+        <section class="view" id="view-robot-m1">
+            <div class="panel robot-live-panel" id="robotM1LivePanel">
+                <div class="panel-head robot-live-head">
+                    <div class="robot-live-title">
+                        <div class="robot-live-title-row">
+                            <h2>Monitor ao vivo · POI V8 NL + Modelo #1 (MT5)</h2>
+                            <span class="robot-live-badge is-off" id="robotM1LiveBadge">Offline</span>
+                        </div>
+                        <p id="robotM1LiveUpdated">Aguardando conexão com Supabase.</p>
+                    </div>
+                    <div class="robot-live-controls">
+                        <button class="btn btn-ghost" id="btnRobotM1LiveRefresh" type="button">Atualizar</button>
+                        <button class="btn" id="btnRobotM1LivePause" type="button" disabled>Pausar entradas</button>
+                        <button class="btn btn-danger" id="btnRobotM1LiveFlatten" type="button" disabled>Zerar tudo (FLATTEN)</button>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div class="robot-live-alert is-warn" id="robotM1LiveAlert" hidden></div>
+                    <div class="kpi-grid robot-live-kpis" id="robotM1LiveKpis"></div>
+                    <div class="grid-2 robot-live-grid">
+                        <div class="robot-live-card">
+                            <h3>Estado, Contextos SMC, AVWAP &amp; Modelo #1 (MT5)</h3>
+                            <div id="robotM1LiveStateRows"></div>
+                        </div>
+                        <div class="robot-live-card">
+                            <h3>Gate V8 &amp; Vetos de Risco (hoje)</h3>
+                            <div class="robot-live-rej-grid" id="robotM1LiveRejections"></div>
+                        </div>
+                    </div>
+                    <details class="robot-live-events-box">
+                        <summary>Últimos eventos reais do pregão</summary>
+                        <div class="robot-live-events-list" id="robotM1LiveEvents"></div>
+                    </details>
+                    <div class="robot-live-acc-block" id="robotM1LiveAccBlock">
+                        <div class="robot-live-acc-head">
+                            <h3>Resultado acumulado · histórico MT5 (Magic 26002803)</h3>
+                            <span class="muted" id="robotM1LiveAccMeta">Aguardando leitura do MT5</span>
+                        </div>
+                        <div class="kpi-grid robot-live-acc-kpis" id="robotM1LiveAccKpis"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <h2>Estatísticas do robô · POI V8 NL + Modelo #1</h2>
+                    <p id="robotM1Summary">Sincronizado automaticamente via Supabase (Magic 26002803)</p>
+                </div>
+                <div class="panel-body">
+                    <div class="kpi-grid" id="robotM1Kpis"></div>
+                    <div class="chart-frame" data-chart="robotM1Equity" style="margin-top:12px;">
+                        <canvas id="robotM1EquityCanvas"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <h2>Últimos trades do robô (Magic 26002803)</h2>
+                </div>
+                <div id="robotM1TradesBox"></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <h2>Importação manual de CSV (Magic 26002803 / Backup)</h2>
+                    <p>Os trades do POI V8 NL + Modelo #1 (26002803) já atualizam a curva automaticamente direto pelo MT5 via Supabase. Esta aba permanece isolada somente no Magic 26002803.</p>
+                </div>
+                <div class="panel-body">
+                    <div class="form-grid">
+                        <div class="field">
+                            <label>Magic Number exclusivo desta aba</label>
+                            <input type="number" id="fRobotM1Magic" placeholder="26002803">
+                            <div class="field-hint">POI V8 NL + Modelo #1 = 26002803 (nunca mistura com o Magic 26002801).</div>
+                        </div>
+                        <div class="field">
+                            <label>Símbolo (filtro opcional)</label>
+                            <input type="text" id="fRobotM1Symbol" placeholder="Ex: WINZ26 (vazio = todos)">
+                        </div>
+                        <div class="field full">
+                            <label>Arquivo CSV do MT5 (MQL5/Files/poideter_v8_m1_trades.csv)</label>
+                            <input type="file" id="fRobotM1File" accept=".csv,text/csv">
+                        </div>
+                        <div class="field full" style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button class="btn btn-primary" id="btnRobotM1Import" type="button">📥 Importar trades agora</button>
+                            <button class="btn btn-ghost" id="btnRobotM1SaveCfg" type="button">Salvar config</button>
+                            <button class="btn btn-ghost" id="btnRobotM1Purge" type="button" style="color:var(--red);">Apagar trades deste robô</button>
+                        </div>
+                        <div class="field full">
+                            <div class="field-hint" id="robotM1ImportHint">Trades na nuvem atualizam a curva por padrão (Magic 26002803). Ao importar CSV: duplicados com mesma data e mesmo Magic são ignorados.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <section class="view" id="view-fees">
             <div class="panel">
                 <div class="panel-head">
@@ -1432,7 +1529,8 @@ tbody tr:hover { background: rgba(123, 92, 255, 0.05); }
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="diario-archives.js?v=20261028-multiple-images"></script>
 <script src="diario-robot-live.js?v=20261201-poi-v8-ob"></script>
+<script src="diario-robot-m1-live.js?v=20261207-poi-v8-m1"></script>
 <script src="diario-statistical-checklist.js?v=20261119-stat-checklist-v1"></script>
-<script src="diario-core.js?v=20261201-poi-v8-ob"></script>
+<script src="diario-core.js?v=20261207-poi-v8-m1"></script>
 </body>
 </html>
